@@ -1,4 +1,3 @@
-import 'package:ai_search/services/chat_web_service.dart';
 import 'package:ai_search/themes/colors.dart';
 import 'package:flutter/material.dart';
 import 'package:skeletonizer/skeletonizer.dart';

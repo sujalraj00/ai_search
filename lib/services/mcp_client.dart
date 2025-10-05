@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:async';
 import 'package:http/http.dart' as http;
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 class MCPClient {
   // Use local backend instead of external server
@@ -12,9 +11,6 @@ class MCPClient {
 
   List<Map<String, dynamic>> _tools = [];
   bool _toolsLoaded = false;
-  final Map<String, Completer<Map<String, dynamic>>> _pendingRequests = {};
-  int _requestId = 0;
-  String? _sessionId;
 
   bool get isConnected => _isConnected;
   Stream<Map<String, dynamic>> get messageStream => _messageController.stream;

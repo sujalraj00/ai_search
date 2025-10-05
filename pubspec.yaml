@@ -37,7 +37,7 @@ dependencies:
   google_fonts: ^6.2.1
   web_socket_client: ^0.2.1
   flutter_markdown_plus: ^1.0.3
-  skeletonizer: ^1.4.3
+  skeletonizer: ^2.1.0
   http: ^1.2.2
   web_socket_channel: ^2.4.0
   flutter_client_sse: ^2.0.3

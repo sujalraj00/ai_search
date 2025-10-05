@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:ai_search/pages/chat_page.dart';
-import 'package:ai_search/pages/mcp_chat_page.dart';
 import 'package:ai_search/services/chat_web_service.dart';
 import 'package:ai_search/services/agent_service.dart';
 import 'package:ai_search/themes/colors.dart';
@@ -28,12 +27,6 @@ class _SearchSectionState extends State<SearchSection> {
   void initState() {
     super.initState();
     chatService.connect();
-
-    // Listen to agent responses
-    _agentSubscription = chatService.agentResponseStream.listen((response) {
-      // Handle agent responses here if needed
-      print('Agent response: $response');
-    });
   }
 
   @override
@@ -41,6 +34,14 @@ class _SearchSectionState extends State<SearchSection> {
     _agentSubscription?.cancel();
     agentService.dispose();
     super.dispose();
+  }
+
+  void _toggleAgentMode() {
+    if (isAgentMode) {
+      _deactivateAgentMode();
+    } else {
+      _activateAgentMode();
+    }
   }
 
   void _activateAgentMode() async {
@@ -52,10 +53,16 @@ class _SearchSectionState extends State<SearchSection> {
       // Connect to MCP server
       await agentService.initialize();
 
-      // Listen to agent responses
-      _agentSubscription = chatService.agentResponseStream.listen((response) {
-        // Handle real-time agent responses if needed
-        print('Agent response: $response');
+      // Only listen to agent responses if not already listening
+      if (_agentSubscription == null) {
+        _agentSubscription = chatService.agentResponseStream.listen((response) {
+          // Handle real-time agent responses if needed
+          print('Agent response: $response');
+        });
+      }
+
+      setState(() {
+        isAgentMode = true;
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -71,9 +78,6 @@ class _SearchSectionState extends State<SearchSection> {
           backgroundColor: Colors.red,
         ),
       );
-      setState(() {
-        isAgentMode = false;
-      });
     } finally {
       setState(() {
         _isAgentInitializing = false;
@@ -83,12 +87,88 @@ class _SearchSectionState extends State<SearchSection> {
 
   void _deactivateAgentMode() {
     _agentSubscription?.cancel();
+    _agentSubscription = null;
     agentService.dispose();
+
+    setState(() {
+      isAgentMode = false;
+    });
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('🔌 Agent mode deactivated'),
         backgroundColor: Colors.blue,
+      ),
+    );
+  }
+
+  Future<void> _handleSearch() async {
+    final query = queryController.text.trim();
+    if (query.isEmpty) return;
+
+    if (isAgentMode) {
+      // Route to appropriate agent based on query content
+      await _handleAgentQuery(query);
+    } else {
+      // Normal search flow
+      ChatWebService().chat(query);
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (context) => ChatPage(question: query)),
+      );
+    }
+  }
+
+  Future<void> _handleAgentQuery(String query) async {
+    try {
+      // Determine if query should use browser agent or MCP tools
+      if (_shouldUseBrowserAgent(query)) {
+        await _callBrowserAgent(query);
+      } else {
+        await _callMCPAgent(query);
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('❌ Agent error: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  bool _shouldUseBrowserAgent(String query) {
+    final lowerQuery = query.toLowerCase();
+    // Use browser agent for web-related tasks
+    return lowerQuery.contains('check') ||
+        lowerQuery.contains('price') ||
+        lowerQuery.contains('compare') ||
+        lowerQuery.contains('website') ||
+        lowerQuery.contains('online') ||
+        lowerQuery.contains('shop') ||
+        lowerQuery.contains('store');
+  }
+
+  Future<void> _callBrowserAgent(String query) async {
+    // Navigate to chat page with browser agent response
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder:
+            (context) => ChatPage(
+              question: query,
+              isAgentMode: true,
+              agentType: 'browser',
+            ),
+      ),
+    );
+  }
+
+  Future<void> _callMCPAgent(String query) async {
+    // Navigate to chat page with MCP agent response
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder:
+            (context) =>
+                ChatPage(question: query, isAgentMode: true, agentType: 'mcp'),
       ),
     );
   }
@@ -149,42 +229,61 @@ class _SearchSectionState extends State<SearchSection> {
                       text: 'Attach',
                       onTap: () {},
                     ),
-                    // Updated Agent button with MCP functionality
+                    // Agent button with toggle functionality
                     GestureDetector(
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder:
-                                (context) => MCPChatPage(
-                                  question: queryController.text.trim(),
-                                ),
-                          ),
-                        );
-                      },
+                      onTap: _isAgentInitializing ? null : _toggleAgentMode,
                       child: Container(
                         padding: EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 6,
                         ),
                         decoration: BoxDecoration(
-                          color: AppColors.searchBar,
+                          color:
+                              isAgentMode
+                                  ? AppColors.submitButton
+                                  : AppColors.searchBar,
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AppColors.searchBarBorder),
+                          border: Border.all(
+                            color:
+                                isAgentMode
+                                    ? AppColors.submitButton
+                                    : AppColors.searchBarBorder,
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              Icons.handshake,
-                              size: 16,
-                              color: AppColors.textGrey,
-                            ),
+                            if (_isAgentInitializing)
+                              SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    isAgentMode
+                                        ? Colors.white
+                                        : AppColors.textGrey,
+                                  ),
+                                ),
+                              )
+                            else
+                              Icon(
+                                Icons.handshake,
+                                size: 16,
+                                color:
+                                    isAgentMode
+                                        ? Colors.white
+                                        : AppColors.textGrey,
+                              ),
                             SizedBox(width: 4),
                             Text(
                               'Agent',
                               style: GoogleFonts.ibmPlexMono(
                                 fontSize: 12,
-                                color: AppColors.textGrey,
+                                color:
+                                    isAgentMode
+                                        ? Colors.white
+                                        : AppColors.textGrey,
                               ),
                             ),
                           ],
@@ -193,17 +292,7 @@ class _SearchSectionState extends State<SearchSection> {
                     ),
                     const Spacer(),
                     GestureDetector(
-                      onTap: () {
-                        ChatWebService().chat(queryController.text.trim());
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder:
-                                (context) => ChatPage(
-                                  question: queryController.text.trim(),
-                                ),
-                          ),
-                        );
-                      },
+                      onTap: _handleSearch,
                       child: Container(
                         padding: EdgeInsets.all(9),
                         decoration: BoxDecoration(

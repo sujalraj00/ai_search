@@ -61,16 +61,20 @@
 
 import asyncio
 from fastapi import FastAPI, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from pydantic_models.chat_body import ChatBody
 from services.search_service import SearchService
 from services.sort_source_service import SortSourceService
 from services.enhanced_llm_service import EnhancedLLMService
+from services.browser_agent_service import handle_browser_agent_request
+from services.rag_chat_with_pdf import handle_rag_chat_with_pdf_request
 
 # Global services
 search_service = SearchService()
 sort_service = SortSourceService()
 llm_service = EnhancedLLMService()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -86,6 +90,15 @@ async def lifespan(app: FastAPI):
     await llm_service.cleanup()
 
 app = FastAPI(lifespan=lifespan)
+
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # In production, specify exact origins
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 def is_twitter_related(query: str) -> bool:
     """Check if query is related to Twitter posting"""
@@ -175,6 +188,51 @@ async def chat_endpoint(body: ChatBody):
     except Exception as e:
         print(f"Error in chat endpoint: {e}")
         return {"error": f"An error occurred: {str(e)}"}
+
+# Browser agent endpoint
+@app.post("/browser-agent")
+async def browser_agent_endpoint(body: ChatBody):
+    """Handle browser agent requests"""
+    try:
+        print(f"Received browser agent request: {body.query}")
+        result = await handle_browser_agent_request(body.query)
+        print(f"Browser agent result: {result}")
+        return result
+    except Exception as e:
+        print(f"Error in browser agent endpoint: {e}")
+        return {
+            "success": False,
+            "error": f"An error occurred: {str(e)}",
+            "result": None
+        }
+
+
+#Rag Chat with pdf file endpoint
+@app.post("/chat-with-pdf")
+async def chat_with_pdf_endpoint(body: ChatBody):
+    """Handle RAG chat with PDF file"""
+    try:
+        print(f"Received RAG chat with pdf file: {body.query}")
+        result = await handle_rag_chat_with_pdf_request(body.query)
+        print(f"RAG chat with pdf file result: {result}")
+        return result
+    except Exception as e:
+        print(f"Error in chat with pdf endpoint: {e}")
+        return {
+            "success": False,
+            "error": f"An error occurred: {str(e)}",
+            "result": None
+        }
+
+
+# Test endpoint for browser agent
+@app.get("/test-browser-agent")
+async def test_browser_agent():
+    """Test endpoint to verify browser agent service"""
+    return {
+        "status": "browser agent service is running",
+        "message": "This is a test response from the browser agent endpoint"
+    }
 
 # Health check endpoint
 @app.get("/health")

@@ -1,23 +1,25 @@
 import 'package:admanager_web/admanager_web.dart';
 import 'package:ai_search/themes/colors.dart';
-import 'package:ai_search/widget/safe_source_section.dart';
 import 'package:ai_search/widget/side_nav_bar.dart';
 import 'package:ai_search/widget/sources_section.dart';
 import 'package:ai_search/services/agent_service.dart';
 import 'package:ai_search/services/chat_web_service.dart';
+import 'package:ai_search/services/browser_agent_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/services.dart';
 
 class ChatPage extends StatefulWidget {
   final String question;
   final bool isAgentMode;
+  final String? agentType;
   final AgentService? agentService;
 
   const ChatPage({
     super.key,
     required this.question,
     this.isAgentMode = false,
+    this.agentType,
     this.agentService,
   });
 
@@ -38,7 +40,6 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
-    _chatService.connect();
 
     // Add initial question as first message
     _messages.add(
@@ -48,14 +49,16 @@ class _ChatPageState extends State<ChatPage> {
         timestamp: DateTime.now(),
       ),
     );
-    // // Listen to sources (put this here)
-    // _chatService.searchResultStream.listen((data) {
-    //   if (!mounted) return;
-    //   setState(() {
-    //     sources.add(data['data']); // or insert at index tied to the question
-    //   });
-    // });
 
+    if (widget.isAgentMode) {
+      _handleAgentQuery();
+    } else {
+      _chatService.connect();
+      _setupNormalChatListeners();
+    }
+  }
+
+  void _setupNormalChatListeners() {
     _chatService.searchResultStream.listen((data) {
       if (!mounted) return;
       setState(() {
@@ -67,8 +70,6 @@ class _ChatPageState extends State<ChatPage> {
         }
       });
     });
-    // Show sources for initial question
-    // _showSources = true;
 
     // Listen for incoming messages
     _chatService.contentStream.listen((data) {
@@ -86,14 +87,74 @@ class _ChatPageState extends State<ChatPage> {
                 timestamp: DateTime.now(),
               ),
             );
-            // Hide sources when AI starts responding
-            // _showSources = false;
           }
           _isTyping = false;
         });
         _scrollToBottom();
       }
     });
+  }
+
+  Future<void> _handleAgentQuery() async {
+    setState(() {
+      _isTyping = true;
+    });
+
+    try {
+      String response;
+
+      if (widget.agentType == 'browser') {
+        response = await _callBrowserAgent(widget.question);
+      } else {
+        response = await _callMCPAgent(widget.question);
+      }
+
+      setState(() {
+        _messages.add(
+          ChatMessage(text: response, isUser: false, timestamp: DateTime.now()),
+        );
+        _isTyping = false;
+      });
+      _scrollToBottom();
+    } catch (e) {
+      setState(() {
+        _messages.add(
+          ChatMessage(
+            text: 'Sorry, I encountered an error: $e',
+            isUser: false,
+            timestamp: DateTime.now(),
+          ),
+        );
+        _isTyping = false;
+      });
+      _scrollToBottom();
+    }
+  }
+
+  Future<String> _callBrowserAgent(String query) async {
+    try {
+      final browserService = BrowserAgentService();
+
+      // Test connection first
+      final testResult = await browserService.testConnection();
+      print('Browser agent test result: $testResult');
+
+      final response = await browserService.executeTask(query);
+
+      if (response.success) {
+        return response.result!;
+      } else {
+        return '❌ Browser Agent Error:\n\n${response.error}';
+      }
+    } catch (e) {
+      return '❌ Browser Agent Error:\n\nFailed to connect to browser agent service: $e';
+    }
+  }
+
+  Future<String> _callMCPAgent(String query) async {
+    // Use the existing agent service
+    final agentService = widget.agentService ?? AgentService();
+    return await agentService.handleAgentQuery(query);
   }
 
   void _scrollToBottom() {
@@ -117,20 +178,54 @@ class _ChatPageState extends State<ChatPage> {
         ChatMessage(text: message, isUser: true, timestamp: DateTime.now()),
       );
       _isTyping = true;
-      // _showSources = true; // Show sources for new user question
     });
 
     _messageController.clear();
     _scrollToBottom();
 
-    // Send message via WebSocket
-    _chatService.chat(message);
+    if (widget.isAgentMode) {
+      _handleAgentMessage(message);
+    } else {
+      // Send message via WebSocket
+      _chatService.chat(message);
+    }
+  }
+
+  Future<void> _handleAgentMessage(String message) async {
+    try {
+      String response;
+
+      if (widget.agentType == 'browser') {
+        response = await _callBrowserAgent(message);
+      } else {
+        response = await _callMCPAgent(message);
+      }
+
+      setState(() {
+        _messages.add(
+          ChatMessage(text: response, isUser: false, timestamp: DateTime.now()),
+        );
+        _isTyping = false;
+      });
+      _scrollToBottom();
+    } catch (e) {
+      setState(() {
+        _messages.add(
+          ChatMessage(
+            text: 'Sorry, I encountered an error: $e',
+            isUser: false,
+            timestamp: DateTime.now(),
+          ),
+        );
+        _isTyping = false;
+      });
+      _scrollToBottom();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
-    final height = MediaQuery.of(context).size.height;
     return Scaffold(
       backgroundColor: AppColors.background,
 
@@ -275,7 +370,7 @@ class _ChatPageState extends State<ChatPage> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            message.text,
+                                            _formatMessageText(message.text),
                                             style: TextStyle(
                                               fontSize: 15,
                                               height: 1.5,
@@ -287,12 +382,71 @@ class _ChatPageState extends State<ChatPage> {
                                             ),
                                           ),
                                           SizedBox(height: 12),
-                                          Text(
-                                            _formatTime(message.timestamp),
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: AppColors.textGrey,
-                                            ),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Text(
+                                                _formatTime(message.timestamp),
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: AppColors.textGrey,
+                                                ),
+                                              ),
+                                              // Copy button for AI messages
+                                              if (!message.isUser)
+                                                GestureDetector(
+                                                  onTap:
+                                                      () => _copyToClipboard(
+                                                        message.text,
+                                                      ),
+                                                  child: Container(
+                                                    padding:
+                                                        EdgeInsets.symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 4,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: AppColors
+                                                          .submitButton
+                                                          .withOpacity(0.1),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            8,
+                                                          ),
+                                                      border: Border.all(
+                                                        color: AppColors
+                                                            .submitButton
+                                                            .withOpacity(0.3),
+                                                        width: 1,
+                                                      ),
+                                                    ),
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Icon(
+                                                          Icons.copy,
+                                                          size: 14,
+                                                          color:
+                                                              AppColors
+                                                                  .submitButton,
+                                                        ),
+                                                        SizedBox(width: 4),
+                                                        Text(
+                                                          'Copy',
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            color:
+                                                                AppColors
+                                                                    .submitButton,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ],
                                       ),
@@ -489,6 +643,33 @@ class _ChatPageState extends State<ChatPage> {
     } else {
       return '${difference.inDays}d ago';
     }
+  }
+
+  void _copyToClipboard(String text) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('✅ Copied to clipboard!'),
+        backgroundColor: Colors.green,
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  String _formatMessageText(String text) {
+    // Clean up markdown formatting for better readability
+    String formatted = text;
+
+    // Remove markdown bold formatting
+    formatted = formatted.replaceAll('**', '');
+
+    // Convert markdown headers to simple text
+    formatted = formatted.replaceAll(RegExp(r'^#+\s*', multiLine: true), '');
+
+    // Clean up extra whitespace
+    formatted = formatted.replaceAll(RegExp(r'\n\s*\n'), '\n\n');
+
+    return formatted.trim();
   }
 
   @override
